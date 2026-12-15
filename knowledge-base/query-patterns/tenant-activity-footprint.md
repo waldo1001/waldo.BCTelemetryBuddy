@@ -42,11 +42,11 @@ Before you can help a customer improve adoption or spot usage anomalies, you nee
 
 | Event ID | Table | What it captures | Min version | Validated |
 | --- | --- | --- | --- | --- |
-| CL0001 | `pageViews` | Page opened — `name`, `clientType`, `user_Id`, `companyName` | BC 16+ | ✅ |
+| CL0001 | `pageViews` | Page opened — `name`, `clientType`, `user_Id`, `companyName` | BC 16.3+ | ✅ |
 | CL0003 | `traces` | Client action invoked — `clientAction`, `alObjectName`, `screenRes` | BC 22+ | ✅ real data |
 | RT0006 | `traces` | Report generated — `alObjectName`, `extensionName`, `extensionPublisher` | BC 16+ | ✅ |
 | RT0004 | `traces` | Authorization succeeded (Open Company) — filter by `clientType` to exclude API/S2S | BC 16.1+ | ✅ |
-| RT0056 | `traces` | Open in Excel — `alObjectName` (page), `clientType`, `extensionPublisher` | BC 2024 R2+ | ✅ docs |
+| RT0056 | `traces` | Open in Excel — `alObjectName` (page), `clientType`, `extensionPublisher` | BC 2026 wave 2+ | ✅ docs |
 | AL0000O76 | `traces` | Financial report run from request page — `alReportDefinitionCode`, `alRowDefinitionCode`, `alColumnDefinitionCode` | **BC v26+** | ✅ docs |
 | AL0000OKU | `traces` | Financial report run on-screen — same dimensions as AL0000O76 | **BC v26+** | ✅ docs |
 
@@ -98,15 +98,15 @@ traces
 
 ## Query 3 — Active unique users per day
 
-> ⚠️ **Important:** RT0004 includes API/service-to-service sessions (`clientType = WebServiceClient`, `ODataClient`, `BackgroundClient`).
-> Filter by `clientType` to count only human interactive sessions.
-> `userType` dimension (Delegated_admin / Internal_Admin / Normal user) is available from **BC v26+** only.
+> ⚠️ **Important:** RT0004 includes API, service-to-service and background sessions, and child sessions opened by another session.
+> Filter by `clientType` to count only human interactive sessions. The values follow the `ClientType` option documented in Learn (`Background`, `ChildSession`, `OData`, `ODataV4`, `SOAP`, `Api`, ...), and some can arrive under another name (for example `WebServiceClient`). Run `traces | where tostring(customDimensions.eventId) == "RT0004" | summarize count() by tostring(customDimensions.clientType)` to see the values your tenant emits, and add any non-interactive one to the list below.
+> `userType` dimension (Delegated_admin / Internal_Admin / Normal user per Learn; the values can arrive in other casing and include values Learn does not list) is available from **BC v26+** only.
 
 ```kusto
 traces
 | where timestamp > ago(30d)
 | where tostring(customDimensions.eventId) == "RT0004"
-| where tostring(customDimensions.clientType) !in ("WebServiceClient", "ODataClient", "BackgroundClient")
+| where tostring(customDimensions.clientType) !in ("Background", "ChildSession", "NAS", "OData", "ODataV4", "SOAP", "Api", "Management", "WebServiceClient")
 | extend environmentName = tostring(customDimensions.environmentName)
 | extend userType        = tostring(customDimensions.userType)   // available BC v26+
 | summarize
@@ -132,7 +132,7 @@ pageViews
 | order by sessions desc
 ```
 
-**What to look for:** All Desktop = classic office setup. Phone or Tablet in the mix = warehouse, field sales, or service operations. Typical values: `Web`, `Phone`, `Tablet`, `Desktop`.
+**What to look for:** All Desktop = classic office setup. Phone or Tablet in the mix = warehouse, field sales, or service operations. The values follow the `ClientType` option in Learn (for example `Web`, `Phone`, `Tablet`, `Desktop`) and can differ between events.
 
 ---
 
@@ -209,13 +209,22 @@ traces
 ```
 
 **What to look for:** 1920×1080 dominating = standard office setup. 1280×720 or below = older hardware or RDP sessions. Supporting signal only — don't over-index on it.
-> `screenRes` is not documented in the official BC telemetry docs — validated from real tenant data. Present in all CL0003 events observed.
+> `screenRes` is not documented in Learn and can be missing. The documented alternative is `deviceScreenResolution` on `pageViews` (CL0001):
+>
+> ```kusto
+> pageViews
+> | where timestamp > ago(30d)
+> | extend screenRes       = tostring(customDimensions.deviceScreenResolution)
+> | extend environmentName = tostring(customDimensions.environmentName)
+> | summarize count() by screenRes, environmentName
+> | order by count_ desc
+> ```
 
 ---
 
 ## Query 8 — Open in Excel usage (RT0056)
 
-> Requires **BC 2024 release wave 2+**.
+> Requires **BC 2026 release wave 2 or later** (per Learn).
 > Fires when a user successfully opens a page in Excel. Shows which pages are exported and by how many users.
 
 ```kusto
@@ -405,7 +414,7 @@ All queries use `ago(30d)` as the default window. Replace it with any of the fol
 | `ago(2d)` | Last 2 days |
 | `ago(7d)` | Last 7 days |
 | `ago(90d)` | Last 90 days |
-| `between(datetime(2026-06-01) .. datetime(2026-06-22))` | Fixed date range |
+| `timestamp between (datetime(2026-06-01) .. datetime(2026-06-22))` | Fixed date range. Replace the `timestamp > ago(30d)` line |
 | `startofmonth(now())` | Since the start of the current month |
 
 For the user trail (Query 5), a shorter window like `ago(7d)` or `ago(2d)` is recommended — longer windows produce very large result sets.
@@ -427,7 +436,7 @@ For the user trail (Query 5), a shorter window like `ago(7d)` or `ago(2d)` is re
   If the Telemetry ID has been reset or is null, those sessions won't appear in user-level queries.
 - `clientType` in `pageViews` custom dimensions may differ slightly from the standard AI `client_Type` column. Validate which one is populated in your tenant.
 - `RT0004` (authorization) includes S2S and API sessions — always filter by `clientType` before counting human users. `userType` is available from BC v26+ only.
-- `AL0000O76` and `AL0000OKU` (financial reports) require **BC v26+** — they will not appear in earlier versions regardless of usage. `RT0056` (Open in Excel) requires **BC 2024 release wave 2+**.
+- `AL0000O76` and `AL0000OKU` (financial reports) require **BC v26+** — they will not appear in earlier versions regardless of usage. `RT0056` (Open in Excel) requires **BC 2026 release wave 2 or later** (per Learn).
 - Always run `get_event_field_samples` first to confirm optional events are present in the tenant before building further queries.
 - `CL0003.clientAction` contains UI-level action codes (e.g. `UI.AnalysisMode.Enabled`), not business-level actions like "Post" — interpret accordingly.
 - This pattern covers **BC Online and on-premises v24+**. On earlier versions,
